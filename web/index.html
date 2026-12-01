@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartKB · 企业知识库问答系统</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="app">
+  <!-- 侧边栏 -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">S</div>
+      <div class="brand-text"><strong>SmartKB</strong><span>企业知识库问答系统</span></div>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-label">工作台</div>
+      <button class="nav-item active" data-page="chat"><span class="ni">💬</span>智能问答</button>
+      <button class="nav-item" data-page="kb"><span class="ni">📚</span>知识库管理</button>
+      <button class="nav-item" data-page="debug"><span class="ni">🔍</span>检索调试</button>
+      <button class="nav-item" data-page="stats"><span class="ni">📊</span>数据看板</button>
+    </nav>
+
+    <div class="sidebar-section">
+      <div class="nav-label row">
+        <span>历史会话</span>
+        <button class="icon-btn" id="newChat" title="新建会话">＋</button>
+      </div>
+      <div class="session-list" id="sessionList"></div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="status-dot"></div>
+      <div><strong id="modeLabel">本地抽取模式</strong><span id="modeHint">配置 API Key 可启用大模型</span></div>
+    </div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="pageTitle">智能问答</h1>
+        <span class="badge" id="kbBadge">全部知识库</span>
+      </div>
+      <div class="topbar-right">
+        <select id="kbSelect" class="select"></select>
+        <label class="toggle" title="启用大模型生成">
+          <input type="checkbox" id="llmToggle">
+          <span class="track"></span>
+          <span class="toggle-label">大模型增强</span>
+        </label>
+      </div>
+    </header>
+
+    <!-- 问答页 -->
+    <section class="page active" id="page-chat">
+      <div class="chat-wrap">
+        <div class="chat-main">
+          <div class="messages" id="messages">
+            <div class="welcome">
+              <div class="welcome-icon">✦</div>
+              <h2>你好，有什么可以帮你？</h2>
+              <p>基于知识库内容回答，每个结论都可溯源到原文片段</p>
+              <div class="suggestions">
+                <button class="sug" data-q="产品支持哪些部署方式？">产品支持哪些部署方式？</button>
+                <button class="sug" data-q="P0 故障的响应时效是多久？">P0 故障的响应时效是多久？</button>
+                <button class="sug" data-q="计费标准是怎样的？">计费标准是怎样的？</button>
+                <button class="sug" data-q="网关需要剥离哪些请求头？">网关需要剥离哪些请求头？</button>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <textarea id="input" rows="2" placeholder="输入你的问题，Enter 发送，Shift+Enter 换行…"></textarea>
+            <button id="sendBtn" class="send-btn">发送 <span>➤</span></button>
+          </div>
+        </div>
+        <aside class="sources-panel" id="sourcesPanel">
+          <div class="sp-head"><strong>引用来源</strong><span id="sourceCount">0 条</span></div>
+          <div class="sp-body" id="sourceList">
+            <div class="sp-empty">提问后，召回的原文片段会显示在这里</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 知识库页 -->
+    <section class="page" id="page-kb">
+      <div class="page-head">
+        <div><h2>知识库管理</h2><p>上传文档后自动切片、建立混合检索索引</p></div>
+        <button class="btn primary" id="createKb">＋ 新建知识库</button>
+      </div>
+      <div class="kb-grid" id="kbGrid"></div>
+    </section>
+
+    <!-- 检索调试页 -->
+    <section class="page" id="page-debug">
+      <div class="page-head">
+        <div><h2>检索调试</h2><p>查看分词、BM25 与向量检索的召回细节</p></div>
+      </div>
+      <div class="debug-card">
+        <div class="debug-input">
+          <input id="debugQuery" placeholder="输入查询词，观察召回过程…" value="私有化部署需要什么配置">
+          <button class="btn primary" id="debugBtn">开始检索</button>
+        </div>
+        <div id="debugTokens" class="token-row"></div>
+        <div id="debugResults" class="debug-results"></div>
+      </div>
+    </section>
+
+    <!-- 数据看板页 -->
+    <section class="page" id="page-stats">
+      <div class="page-head"><div><h2>数据看板</h2><p>系统运行与知识库使用情况</p></div></div>
+      <div class="stat-grid" id="statGrid"></div>
+      <div class="panel">
+        <h3>最近查询</h3>
+        <table class="table"><thead><tr><th>问题</th><th>命中数</th><th>最高分</th><th>耗时</th><th>时间</th></tr></thead>
+        <tbody id="queryRows"></tbody></table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 弹窗 -->
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <div class="modal-head"><h3 id="modalTitle">新建知识库</h3><button id="modalClose" class="icon-btn">✕</button></div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="./app.js"></script>
+</body>
+</html>
