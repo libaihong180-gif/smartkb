@@ -15,7 +15,9 @@
 - **零外部服务依赖**：不用 Milvus、不用向量模型、不用数据库服务，SQLite + 纯 Python 实现全部检索链路。clone 下来 `python run.py` 就能演示。
 - **每个结论可溯源**：答案中的 `[1][2]` 直接关联到原文片段，右侧面板逐条展示召回内容与相似度分数。
 - **检索过程全透明**：独立的「检索调试」页展示分词结果、BM25 分数、向量分数与 RRF 融合排名——这在生产排障时非常有用。
-- **生产可演进**：检索层通过 `VectorStore` 协议抽象，换 Milvus/pgvector 只需替换实现；生成层支持 OpenAI 兼容接口，配个 Key 就切换为大模型生成。
+- **真实可选大模型**：内置 DeepSeek / OpenAI / 通义 / 智谱 GLM 预设，支持自定义 OpenAI 兼容端点；界面直接填 Key、一键测试连通性、失败自动降级。密钥只存浏览器本地，不落数据库。
+- **多轮对话 + 文档级过滤**：会话保留上下文，可勾选具体文档参与检索，检索范围精确可控。
+- **生产可演进**：检索层通过 `VectorStore` 协议抽象，换 Milvus/pgvector 只需替换实现；生成层支持任意 OpenAI 兼容大模型。
 
 > 这不是一个"调 API 的玩具"，而是一套**架构上能往生产走、演示上能直接出图**的完整系统。
 
@@ -60,14 +62,15 @@ python run.py
 
 ## 📸 界面预览
 
-> 以下截图位建议按此清单补齐（每个都可作为接活作品详情页的配图）：
-
-| 页面 | 展示重点 | 截图位置 |
+| 页面 | 展示重点 | 截图 |
 |---|---|---|
-| 智能问答 | 流式输出 + 引用标记 + 右侧溯源面板 | `docs/screenshots/chat.png` |
-| 知识库管理 | 多知识库卡片 + 文档切片数 | `docs/screenshots/kb.png` |
-| 检索调试 | 分词、BM25/向量双路分数对比 | `docs/screenshots/debug.png` |
-| 数据看板 | 查询量、命中率、耗时统计 | `docs/screenshots/stats.png` |
+| 智能问答 | 流式输出 + 引用标记 + 右侧溯源面板 | ![问答](docs/screenshots/chat.png) |
+| 知识库管理 | 多知识库卡片 + 文档切片数 | ![知识库](docs/screenshots/kb.png) |
+| 检索调试 | 分词、BM25/向量双路分数对比 | ![调试](docs/screenshots/debug.png) |
+| 数据看板 | 查询量、命中率、耗时统计 | ![看板](docs/screenshots/stats.png) |
+
+> 截图由真实交互自动生成，可运行 `python docs/capture_screenshots.py` 复现。
+> 端到端交互验收：`python docs/e2e_test.py`（15 项检查全覆盖）。
 
 ---
 
@@ -148,7 +151,10 @@ smartkb/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
+| GET | `/api/models` | 大模型预设列表（不含密钥） |
+| POST | `/api/models/test` | 连通性测试（Key 仅内存传递） |
 | GET / POST / DELETE | `/api/kbs` `/api/kbs/{id}` | 知识库增删改查 |
+| GET | `/api/docs` | 全部文档列表 |
 | GET / POST | `/api/kbs/{id}/docs` | 文档列表 / 上传（自动切片建索引） |
 | DELETE | `/api/docs/{id}` | 删除文档 |
 | POST | `/api/search` | 检索调试（返回分词、双路分数、RRF） |

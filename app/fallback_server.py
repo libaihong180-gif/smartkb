@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import config, db, retriever, service
+from . import config, db, models, retriever, service
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -66,9 +66,13 @@ class Handler(BaseHTTPRequestHandler):
         path, qs = p.path, p.query
         try:
             if path == "/api/health":
-                return self._json({"ok": True, "service": "SmartKB", "version": "1.0.0"})
+                return self._json({"ok": True, "service": "SmartKB", "version": "1.1.0"})
+            if path == "/api/models":
+                return self._json({"items": models.list_presets()})
             if path == "/api/kbs":
                 return self._json({"items": db.list_kbs()})
+            if path == "/api/docs":
+                return self._json({"items": db.list_docs()})
             if path.startswith("/api/kbs/") and path.endswith("/docs"):
                 kid = int(path.split("/")[3])
                 return self._json({"items": db.list_docs(kid)})
@@ -104,9 +108,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "doc_id": doc_id, "chunk_count": len(chunks)})
             if path == "/api/seed":
                 return self._json({"ok": True, **service.seed_demo()})
+            if path == "/api/models/test":
+                return self._json(models.test_connection(
+                    api_key=body.get("api_key", ""),
+                    base_url=body.get("base_url", ""),
+                    model=body.get("model", ""),
+                ))
             if path == "/api/search":
                 kid = body.get("kb_id") or None
-                index = retriever.get_index(kid, db.all_chunks(kid))
+                chunks = db.all_chunks(kid)
+                doc_ids = body.get("doc_ids") or None
+                if doc_ids:
+                    wanted = set(int(i) for i in doc_ids)
+                    chunks = [c for c in chunks if c["doc_id"] in wanted]
+                index = retriever.get_index(kid, chunks)
                 return self._json(index.debug(body.get("query", ""), body.get("top_k", 5)))
             if path == "/api/chat":
                 query = body.get("query", "").strip()
@@ -116,7 +131,8 @@ class Handler(BaseHTTPRequestHandler):
                     body.get("kb_id") or None,
                     query,
                     body.get("session_id") or None,
-                    bool(body.get("use_llm")),
+                    llm=body.get("llm") or None,
+                    doc_ids=body.get("doc_ids") or None,
                 )
                 self._sse_start()
                 self.wfile.write(

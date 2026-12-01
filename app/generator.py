@@ -1,18 +1,17 @@
-"""答案生成层：本地抽取式生成（默认）+ OpenAI 兼容大模型（可选）。
+"""答案生成层：本地抽取式（默认）+ 运行时大模型（可选）+ SSE 流式。
 
-对外统一 yield SSE 事件：
-  {"event":"delta","data":"文本片段"}
-  {"event":"sources","data":[...]}
-  {"event":"done","data":{"latency_ms":..., "mode":...}}
+关键设计：
+- 模型配置通过请求参数传入，不依赖环境变量、不落盘；
+- 大模型失败自动降级到本地抽取，保证演示永不中断；
+- 流式输出按标点边界切分，中文观感接近真实大模型打字机。
 """
 from __future__ import annotations
 
 import json
 import time
-import urllib.request
 from typing import Any, Iterator
 
-from . import config
+from . import models
 
 
 def _local_answer(query: str, hits: list[dict]) -> str:
@@ -23,50 +22,71 @@ def _local_answer(query: str, hits: list[dict]) -> str:
             "建议：\n"
             "1. 换一种更贴近文档表述的说法；\n"
             "2. 确认已把相关文档上传到当前知识库；\n"
-            "3. 在「检索调试」里查看分词与召回情况。"
+            "3. 或到「检索调试」页查看分词与召回情况。"
         )
 
-    lines = [f"根据知识库中检索到的 {len(hits)} 条相关内容，回答如下：\n"]
-
-    # 抽取与问题词重合度最高的句子作为要点
     from .retriever import tokenize
 
+    import re
+
     qtok = set(tokenize(query))
+
+    lines = [f"根据知识库中检索到的 {len(hits)} 条相关内容，回答如下：\n"]
     for i, h in enumerate(hits, 1):
         text = h["content"].strip()
-        sentences = [
-            s.strip()
-            for s in text.replace("\n", " ").replace("##", "").split("。")
-            if len(s.strip()) > 4
-        ]
+        sentences = []
+        for line in text.split("\n"):
+            line = line.strip()
+            # 跳过 Markdown 标题行，只保留正文句子
+            if not line or line.startswith("#"):
+                continue
+            for s in line.split("。"):
+                s = re.sub(r"^[\d\.、•\-\s]+", "", s).strip()
+                if len(s) > 6:
+                    sentences.append(s)
         if not sentences:
-            sentences = [text]
+            sentences = [re.sub(r"[#*]", "", text)[:180]]
         best = max(
-            sentences[:12],
-            key=lambda s: len(qtok & set(tokenize(s))) / (len(tokenize(s)) + 1) ** 0.5,
+            sentences[:20],
+            key=lambda s: len(qtok & set(tokenize(s)))
+            / (len(tokenize(s)) + 1) ** 0.5,
         )
-        best = best.lstrip("#*• ").strip()
+        best = best.strip()
         if len(best) > 160:
             best = best[:160] + "…"
         lines.append(f"**{i}. {best}**。  [{i}]")
 
     lines.append("\n---\n")
+    lines.append("以上结论来自知识库原文，点击答案中的引用标记可查看逐条片段。\n")
     lines.append(
-        "以上结论来自知识库原文，可点击右上角「引用来源」查看逐条片段。\n"
-        "> 提示：当前为**本地抽取模式**。配置 `KB_LLM_API_KEY` 后可切换为大模型生成，"
-        "答案会更连贯并支持多文档归纳。"
+        "> 当前为**本地抽取模式**。在顶部选择大模型并填入 API Key，即可切换为大模型归纳生成。"
     )
     return "\n".join(lines)
 
 
 def _sse(event: str, data: Any) -> str:
-    return f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _stream_chunks(text: str, size: int = 4) -> Iterator[str]:
+    """按中文标点边界分块，流式观感更好。"""
+    i = 0
+    while i < len(text):
+        end = min(i + size, len(text))
+        for j in range(end, i + 1, -1):
+            if j < len(text) and text[j] in "，。！？；：、\n":
+                end = j + 1
+                break
+        yield text[i:end]
+        i = end
 
 
 def stream_answer(
     query: str,
     hits: list[dict],
-    use_llm: bool = False,
+    *,
+    llm: dict[str, Any] | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> Iterator[str]:
     """生成答案并以 SSE 事件流输出。"""
     t0 = time.time()
@@ -84,65 +104,41 @@ def stream_answer(
 
     answer = ""
     mode = "local"
-    if use_llm and config.LLM_API_KEY:
+    model_name = ""
+    warning = ""
+
+    if llm and llm.get("enabled") and llm.get("api_key"):
         try:
-            answer = _llm_answer(query, hits)
+            answer = models.call_llm(
+                api_key=llm["api_key"],
+                base_url=llm.get("base_url", ""),
+                model=llm.get("model", ""),
+                query=query,
+                hits=hits,
+                history=history,
+                temperature=float(llm.get("temperature", 0.2)),
+            )
             mode = "llm"
-        except Exception as e:  # 失败时自动降级，保证演示不中断
-            answer = _local_answer(query, hits) + f"\n\n> ⚠️ 大模型调用失败，已降级为本地模式：{e}"
-    else:
+            model_name = llm.get("model", "")
+        except Exception as e:
+            warning = f"大模型调用失败，已自动降级为本地模式：{str(e)[:120]}"
+            answer = _local_answer(query, hits)
+
+    if not answer:
         answer = _local_answer(query, hits)
 
-    # 逐字符流式输出，模拟真实大模型打字机效果
-    buf = ""
-    for ch in answer:
-        buf += ch
-        if len(buf) >= 3 or ch in "\n。！？":
-            yield _sse("delta", buf)
-            buf = ""
-    if buf:
-        yield _sse("delta", buf)
+    for chunk in _stream_chunks(answer):
+        yield _sse("delta", chunk)
+
+    if warning:
+        yield _sse("warning", warning)
 
     yield _sse(
         "done",
-        {"latency_ms": int((time.time() - t0) * 1000), "mode": mode, "hit_count": len(hits)},
-    )
-
-
-def _llm_answer(query: str, hits: list[dict]) -> str:
-    """OpenAI 兼容接口（DeepSeek / 通义 / OpenAI 均可）。"""
-    context = "\n\n".join(
-        f"[{i}] 来源：{h['filename']}（第{h['seq']+1}片）\n{h['content']}"
-        for i, h in enumerate(hits, 1)
-    )
-    payload = {
-        "model": config.LLM_MODEL,
-        "stream": False,
-        "temperature": 0.2,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "你是严谨的知识库问答助手。只能依据提供的参考片段回答，"
-                    "不得编造。每个结论后用 [数字] 标注来源编号。"
-                    "如果片段不足以回答，明确说明。"
-                ),
-            },
-            {
-                "role": "user",
-                "content": f"参考片段：\n{context}\n\n问题：{query}",
-            },
-        ],
-    }
-    req = urllib.request.Request(
-        f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {config.LLM_API_KEY}",
+        {
+            "latency_ms": int((time.time() - t0) * 1000),
+            "mode": mode,
+            "model": model_name,
+            "hit_count": len(hits),
         },
-        method="POST",
     )
-    with urllib.request.urlopen(req, timeout=config.LLM_TIMEOUT) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    return body["choices"][0]["message"]["content"]

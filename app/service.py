@@ -108,17 +108,42 @@ nginx 需关闭 server_tokens，禁止目录浏览，统一 5xx 错误兜底；�
     return {"kbs": created, "doc_count": sum(len(d) for _, _, d in demo)}
 
 
-def ask(kid: int | None, query: str, session_id: int | None, use_llm: bool) -> tuple[int, Any]:
-    """执行问答。返回 (session_id, SSE iterator)。"""
+def ask(
+    kid: int | None,
+    query: str,
+    session_id: int | None,
+    *,
+    llm: dict[str, Any] | None = None,
+    doc_ids: list[int] | None = None,
+) -> tuple[int, Any]:
+    """执行问答。返回 (session_id, SSE iterator)。
+
+    - doc_ids：限定参与检索的文档，空表示全部；
+    - llm：运行时模型配置（api_key 仅内存传递，不落库）。
+    """
     t0 = time.time()
     if not session_id:
         session_id = db.create_session(kid, query[:18] or "新对话")
+
+    # 多轮上下文：取该会话最近的问答
+    history = [
+        {"role": m["role"], "content": m["content"]}
+        for m in db.list_messages(session_id)
+        if m["role"] in ("user", "assistant")
+    ][:-1]  # 当前问题还没落库，去掉最后一条若已存在
+
     chunks = db.all_chunks(kid)
+    if doc_ids:
+        wanted = set(int(i) for i in doc_ids)
+        chunks = [c for c in chunks if c["doc_id"] in wanted]
     index = retriever.get_index(kid, chunks)
     hits = index.search(query)
-    db.log_query(kid, query, len(hits), hits[0]["rrf"] if hits else 0, int((time.time() - t0) * 1000))
+    db.log_query(
+        kid, query, len(hits), hits[0]["rrf"] if hits else 0,
+        int((time.time() - t0) * 1000),
+    )
     db.add_message(session_id, "user", query)
-    stream = generator.stream_answer(query, hits, use_llm)
+    stream = generator.stream_answer(query, hits, llm=llm, history=history)
 
     # 包装：流结束后把完整答案落库
     def wrapped():

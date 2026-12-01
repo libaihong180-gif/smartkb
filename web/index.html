@@ -31,9 +31,9 @@
       <div class="session-list" id="sessionList"></div>
     </div>
 
-    <div class="sidebar-footer">
-      <div class="status-dot"></div>
-      <div><strong id="modeLabel">本地抽取模式</strong><span id="modeHint">配置 API Key 可启用大模型</span></div>
+    <div class="sidebar-footer" id="sidebarFooter">
+      <div class="status-dot" id="statusDot"></div>
+      <div><strong id="modeLabel">连接中…</strong><span id="modeHint">正在检查服务状态</span></div>
     </div>
   </aside>
 
@@ -45,12 +45,12 @@
         <span class="badge" id="kbBadge">全部知识库</span>
       </div>
       <div class="topbar-right">
-        <select id="kbSelect" class="select"></select>
-        <label class="toggle" title="启用大模型生成">
-          <input type="checkbox" id="llmToggle">
-          <span class="track"></span>
-          <span class="toggle-label">大模型增强</span>
-        </label>
+        <select id="kbSelect" class="select" title="选择知识库"></select>
+        <button class="model-btn" id="modelBtn" title="配置大模型">
+          <span class="model-dot" id="modelDot"></span>
+          <span id="modelBtnText">本地抽取模式</span>
+          <span class="caret">▾</span>
+        </button>
       </div>
     </header>
 
@@ -58,6 +58,11 @@
     <section class="page active" id="page-chat">
       <div class="chat-wrap">
         <div class="chat-main">
+          <div class="filter-bar" id="filterBar">
+            <span class="filter-label">📎 检索范围</span>
+            <span class="filter-value" id="filterValue">全部文档</span>
+            <button class="filter-edit" id="filterEdit">选择文档 ▾</button>
+          </div>
           <div class="messages" id="messages">
             <div class="welcome">
               <div class="welcome-icon">✦</div>
@@ -89,7 +94,10 @@
     <section class="page" id="page-kb">
       <div class="page-head">
         <div><h2>知识库管理</h2><p>上传文档后自动切片、建立混合检索索引</p></div>
-        <button class="btn primary" id="createKb">＋ 新建知识库</button>
+        <div class="head-actions">
+          <button class="btn ghost" id="seedBtn">↻ 重置示例数据</button>
+          <button class="btn primary" id="createKb">＋ 新建知识库</button>
+        </div>
       </div>
       <div class="kb-grid" id="kbGrid"></div>
     </section>
@@ -111,7 +119,10 @@
 
     <!-- 数据看板页 -->
     <section class="page" id="page-stats">
-      <div class="page-head"><div><h2>数据看板</h2><p>系统运行与知识库使用情况</p></div></div>
+      <div class="page-head">
+        <div><h2>数据看板</h2><p>系统运行与知识库使用情况</p></div>
+        <button class="btn ghost" id="refreshStats">↻ 刷新</button>
+      </div>
       <div class="stat-grid" id="statGrid"></div>
       <div class="panel">
         <h3>最近查询</h3>
@@ -122,10 +133,10 @@
   </main>
 </div>
 
-<!-- 弹窗 -->
+<!-- 通用弹窗 -->
 <div class="modal-mask" id="modalMask">
-  <div class="modal">
-    <div class="modal-head"><h3 id="modalTitle">新建知识库</h3><button id="modalClose" class="icon-btn">✕</button></div>
+  <div class="modal" id="modalBox">
+    <div class="modal-head"><h3 id="modalTitle">标题</h3><button id="modalClose" class="icon-btn">✕</button></div>
     <div class="modal-body" id="modalBody"></div>
     <div class="modal-foot" id="modalFoot"></div>
   </div>
